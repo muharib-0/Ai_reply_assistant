@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Reply Assistant</title>
+    <style>
+        body { font-family: Arial; background: #f8f9fa; margin: 30px; }
+        .card { background: white; padding: 20px; border-radius: 10px; margin-bottom: 20px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        button { background: #007bff; color: white; border: none; padding: 8px 12px; border-radius: 5px; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        h3 { margin-top: 0; }
+        .reply-form { margin-top: 15px; }
+        .reply-box { width: 90%; padding: 8px; border: 1px solid #ccc; border-radius: 5px; }
+        .ai-reply { background: #eef; padding: 10px; border-radius: 5px; margin-top: 10px; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+    <h1>AI Reply Assistant</h1>
+    
+    <a href="{% url 'fetch_emails' %}" style="text-decoration: none;">
+        <button style="background: #28a745; margin-bottom: 20px;">
+            Fetch New Emails
+        </button>
+    </a>
+
+   {% for msg in messages %}
+    <div class="card" id="card-{{ msg.id }}">
+        <h3>{{ msg.sender }} ({{ msg.source }})</h3>
+
+        <div id="status-{{ msg.id }}">
+            {% if msg.is_important == True %}
+                <strong style="color: #c00;">(Requires Reply)</strong>
+            {% elif msg.is_important == False %}
+                <span style="color: #777;">(Classified: FYI / No Reply Needed)</span>
+            {% else %}
+                <span style="color: #007bff;">(Not Classified)</span>
+            {% endif %}
+        </div>
+
+        <p><strong>Message:</strong> {{ msg.content }}</p>
+
+        {% if msg.ai_reply %}
+            <div class="ai-reply" id="reply-div-{{ msg.id }}">
+                <strong>AI Reply:</strong>
+                <p>{{ msg.ai_reply }}</p>
+            </div>
+        {% endif %}
+
+        {% if msg.replied %}
+            <p style="color: green; font-weight: bold; margin-top: 15px;">✓ Reply Sent</p>
+
+        {% elif msg.ai_reply %}
+            <form class="send-form" data-message-id="{{ msg.id }}">
+                {% csrf_token %}
+                <button type="submit" style="background: #28a745; margin-top: 10px;">
+                    Approve & Send
+                </button>
+            </form>
+
+        {% elif msg.is_important == False %}
+            {% else %}
+            <form class="reply-form" data-message-id="{{ msg.id }}">
+                {% csrf_token %}
+                <input type="hidden" name="message" value="{{ msg.content }}">
+                <button type="submit">Classify & Generate Reply</button>
+            </form>
+        {% endif %}
+        </div>
+{% empty %}
+    <p>No messages yet. Click "Fetch New Emails" to check your inbox.</p>
+{% endfor %}
+
+<script>
+    // --- 1. JAVASCRIPT FOR "CLASSIFY & GENERATE REPLY" ---
+    document.querySelectorAll('.reply-form').forEach(form => {
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+
+            const messageId = this.dataset.messageId;
+            const messageContent = this.querySelector('input[name="message"]').value;
+            const button = this.querySelector('button');
+
+            button.innerText = 'Analyzing...';
+            button.disabled = true;
+
+            const csrfToken = this.querySelector('input[name="csrfmiddlewaretoken"]').value;
+
+            try {
+                const response = await fetch('/generate_reply/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': csrfToken
+                    },
+                    body: JSON.stringify({ messageId: messageId }) // We only need to send the ID
+                });
+
+                const data = await response.json();
+
+                if (data.reply) {
+                    // --- SUCCESS: Reply was generated ---
+                    location.reload(); // Easiest way to show the new "Approve" button
+
+                } else if (data.status === 'not_important') {
+                    // --- AI CLASSIFIED AS NOT IMPORTANT ---
+                    alert(data.message);
+                    // Update the status on the page
+                    const statusDiv = document.getElementById(`status-${messageId}`);
+                    statusDiv.innerHTML = `<span style="color: #777;">(Classified: FYI / No Reply Needed)</span>`;
+                    // Remove the button
+                    this.remove(); 
+
+                } else {
+                    // --- OTHER ERROR ---
+                    alert('Error: ' + (data.error || 'Unknown error'));
+                    button.innerText = 'Classify & Generate Reply';
+                    button.disabled = false;
+                }
+            } catch (error) {
+                console.error('Fetch error:', error);
+                alert('Failed to fetch reply.');
+                button.innerText = 'Classify & Generate Reply';
+                button.disabled = false;
+            }
+        });
+    });
+
+    // --- 2. JAVASCRIPT FOR "APPROVE & SEND" ---
+    // (This script remains the same as before)
+    document.querySelectorAll('.send-form').forEach(form => {
+        form.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            const messageId = this.dataset.messageId;
+            const button = this.querySelector('button');
+            button.innerText = 'Sending...';
+            button.disabled = true;
+            const csrfToken = this.querySelector('input[name="csrfmiddlewaretoken"]').value;
+
+            try {
+                const response = await fetch('/send-reply/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+                    body: JSON.stringify({ messageId: messageId })
+                });
+                const data = await response.json();
+                if (data.status === 'success') {
+                    location.reload();
+                } else {
+                    alert('Error: '(data.error || 'Unknown error'));
+                    button.innerText = 'Approve & Send';
+                    button.disabled = false;
+                }
+            } catch (error) {
+                console.error('Fetch error:', error);
+                alert('Failed to send reply.');
+                button.innerText = 'Approve & Send';
+                button.disabled = false;
+            }
+        });
+    });
+</script>
+</body>
+</html>
